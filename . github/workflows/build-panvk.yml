@@ -1,0 +1,76 @@
+name: Build PanVK
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag atau branch JimVulkan/mali-panvk (v1.6.0 = r10)"
+        default: "v1.6.0"
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Ubuntu 26.04 menyediakan LLVM 21 beserta SPIRV translator-nya
+    container: ubuntu:26.04
+    timeout-minutes: 120
+    steps:
+      - name: Pasang dependensi
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git unzip zip build-essential flex bison \
+            meson ninja-build glslang-tools pkg-config \
+            python3-mako python3-packaging python3-yaml \
+            llvm-21-dev libclang-21-dev clang-21 libclc-21-dev libllvmspirvlib-21-dev
+
+      - name: Ambil repo ini (untuk folder patches)
+        uses: actions/checkout@v4
+
+      - name: Unduh Android NDK r29
+        run: |
+          curl -fL --retry 3 -o /tmp/ndk.zip \
+            https://dl.google.com/android/repository/android-ndk-r29-linux.zip
+          unzip -q /tmp/ndk.zip -d /opt
+          rm /tmp/ndk.zip
+
+      - name: Ambil source PanVK
+        env:
+          REF: ${{ inputs.ref }}
+        run: git clone --depth 1 --branch "$REF" https://github.com/JimVulkan/mali-panvk.git /tmp/panvk
+
+      - name: Terapkan patch (opsional)
+        run: |
+          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            [ -e "$p" ] || continue
+            echo "Menerapkan $p"
+            git -C /tmp/panvk apply --verbose "$p"
+          done
+
+      - name: Build
+        working-directory: /tmp/panvk
+        run: |
+          export PATH="/usr/lib/llvm-21/bin:$PATH"
+          ./build.sh /opt/android-ndk-r29
+
+      - name: Salin hasil
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp /tmp/panvk/dist/*.zip "$GITHUB_WORKSPACE/out/"
+          sha256sum "$GITHUB_WORKSPACE"/out/*.zip
+
+      - name: Upload driver
+        uses: actions/upload-artifact@v4
+        with:
+          name: panvk-driver
+          path: out/*.zip
+          if-no-files-found: error
+
+      - name: Upload log kalau gagal
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            /tmp/panvk/build-host/meson-logs/
+            /tmp/panvk/build-android/meson-logs/
