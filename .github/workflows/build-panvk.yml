@@ -26,6 +26,8 @@ jobs:
 
       - name: Ambil repo ini (untuk folder patches)
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
 
       - name: Unduh Android NDK r29
         run: |
